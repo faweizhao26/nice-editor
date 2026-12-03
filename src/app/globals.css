@@ -660,6 +660,15 @@ button {
 .draft-open:hover {
   border-color: var(--accent);
 }
+/* 文章库里「正在编辑的这一篇」要有明确标识，否则切来切去会不知道自己在哪 */
+.draft-item.is-active .draft-open {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.draft-item.is-active .draft-title {
+  font-weight: 600;
+  color: var(--accent);
+}
 .draft-title {
   font-size: 12px;
   color: var(--fg);
@@ -879,6 +888,104 @@ button {
   flex: 0 0 auto;
   display: flex;
   gap: 3px;
+}
+
+/* ==========================================================================
+   动效 / 组件面板
+   ========================================================================== */
+.fx-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.fx-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel-2);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s, background 0.15s;
+}
+.fx-card:hover {
+  border-color: var(--accent);
+  background: var(--panel);
+}
+/* 预览舞台：高度固定，动画在里面动，卡片高度不会跟着抖 */
+.fx-stage {
+  flex: 0 0 auto;
+  width: 92px;
+  height: 62px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+}
+.fx-stage > * {
+  max-width: 84px;
+  max-height: 54px;
+}
+/* 图片排版类的预览要占满整行，而且高度自适应 */
+.fx-stage-block {
+  flex: 1 1 auto;
+  width: auto;
+  height: auto;
+  min-height: 62px;
+  padding: 6px;
+  overflow: hidden;
+}
+.fx-stage-block > * {
+  max-width: 100%;
+  max-height: none;
+}
+.fx-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.fx-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--fg);
+}
+.fx-desc {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.fx-tag {
+  align-self: flex-start;
+  margin-top: 2px;
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--accent);
+  color: var(--accent);
+}
+/* 分割线那组：预览小，横排两列 */
+.fx-list-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+.fx-list-row .fx-card {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+.fx-list-row .fx-stage {
+  width: 100%;
+}
+.fx-list-row .fx-stage > * {
+  max-width: 100%;
 }
 
 /* ==========================================================================

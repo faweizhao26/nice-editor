@@ -4,7 +4,16 @@ import { useState } from "react";
 import { useEditor, type PanelId } from "@/store/editor";
 import { ALL_THEMES, CODE_THEMES, getTheme } from "@/lib/themes";
 import { FORMAT_PRESETS, FONT_STACKS, contrastRatio, type FormatState } from "@/lib/format";
-import { HISTORY_LIMIT, UPLOAD_LIMIT } from "@/lib/storage";
+import { ARTICLE_LIMIT, HISTORY_LIMIT, UPLOAD_LIMIT, resolvedTitle } from "@/lib/storage";
+import {
+  FX_ANIM,
+  FX_DIVIDER,
+  IMAGE_LAYOUTS,
+  effectsCss,
+  parseImages,
+  placeholderImages,
+  type FxPreset,
+} from "@/lib/effects";
 import {
   UPLOADERS,
   formatBytes,
@@ -47,6 +56,8 @@ export interface PanelActions {
   onPickImages: () => void;
   /** 在光标处插入一段文本（上传记录里的「插入」按钮用） */
   onInsertText: (text: string) => void;
+  /** 在光标处插入一段 HTML / Markdown 块（动效与组件用） */
+  onInsertRaw: (html: string, label: string) => void;
 }
 
 /** 从 highlight.js 主题 CSS 里抠出底色和字色，用来画色卡 */
@@ -583,6 +594,279 @@ function ImagePanel({ actions }: { actions: PanelActions }) {
   );
 }
 
+/* ------------------------------------------------------------------ *
+ * 文章头 / 尾
+ *
+ * 用 Markdown 写、走和正文同一条渲染管线，所以「格式不会乱」——
+ * 头尾里的标题、引用、加粗、链接用的是同一套主题样式。
+ * 预设里的 HTML 只用 <section style="…">：主题 CSS 只给 #nice section 设了
+ * display:block，不会覆盖内联样式，微信那边也认这个标签。
+ * ------------------------------------------------------------------ */
+
+const HEADER_PRESETS: { name: string; text: string }[] = [
+  {
+    name: "关注引导",
+    text: '<section style="text-align:center;font-size:13px;letter-spacing:1px;color:#9a9a9a;margin-bottom:16px">— 点击上方蓝字 · 关注我们 —</section>',
+  },
+  {
+    name: "作者 / 日期",
+    text: '<section style="text-align:right;font-size:12px;color:#9a9a9a;margin-bottom:14px">作者：你的名字　|　2026-12-03</section>',
+  },
+  {
+    name: "一句话导语",
+    text: "> 这里是导语：用一句话说清这篇文章讲什么，读者三秒钟就能决定要不要往下看。",
+  },
+  {
+    name: "标题条",
+    text: '<section style="font-size:12px;letter-spacing:2px;color:#4f46e5;border-left:3px solid #4f46e5;padding-left:8px;margin-bottom:16px">技术实践</section>',
+  },
+];
+
+const FOOTER_PRESETS: { name: string; text: string }[] = [
+  {
+    name: "往期推荐",
+    text: "---\n\n**往期推荐**\n\n- [文章一](https://example.com/1)\n- [文章二](https://example.com/2)\n- [文章三](https://example.com/3)",
+  },
+  {
+    name: "点赞在看",
+    text: '---\n\n<section style="text-align:center;font-size:13px;color:#9a9a9a;margin-top:18px">点个「赞」和「在看」，下次更新不迷路</section>',
+  },
+  {
+    name: "版权声明",
+    text: '---\n\n<section style="font-size:12px;color:#9a9a9a;line-height:1.8">本文由「你的公众号」原创发布，转载请注明出处。<br>配图来自网络，如有侵权请联系删除。</section>',
+  },
+  {
+    name: "公众号名片",
+    text: '---\n\n<section style="text-align:center;margin-top:18px"><img src="https://example.com/qrcode.png" alt="扫码关注" style="width:140px;height:140px"><br><span style="font-size:12px;color:#9a9a9a">长按识别二维码，关注「你的公众号」</span></section>',
+  },
+];
+
+function WrapPanel() {
+  const wrap = useEditor((s) => s.wrap);
+  const patchWrap = useEditor((s) => s.patchWrap);
+
+  return (
+    <>
+      <Section
+        title="文章头部"
+        desc="开启后，正文前面会自动带上这段内容 —— 预览、复制到公众号、导出 HTML、打印都会包含，不用每次手动加。"
+      >
+        <Toggle
+          label="启用头部"
+          hint={wrap.header.trim() ? undefined : "还没填内容"}
+          checked={wrap.headerOn}
+          onChange={(v) => patchWrap({ headerOn: v })}
+        />
+        <textarea
+          className="ui-textarea ui-textarea-code"
+          spellCheck={false}
+          rows={7}
+          value={wrap.header}
+          placeholder={"支持 Markdown，也支持 HTML，例如：\n\n> 一句话导语\n\n<section style=\"text-align:center;color:#999\">关注我们</section>"}
+          onChange={(e) => patchWrap({ header: e.target.value })}
+        />
+        <BtnRow>
+          {HEADER_PRESETS.map((p) => (
+            <Btn key={p.name} onClick={() => patchWrap({ header: p.text, headerOn: true })} title="套用这个模板">
+              {p.name}
+            </Btn>
+          ))}
+        </BtnRow>
+        {wrap.header.trim() ? (
+          <BtnRow>
+            <Btn variant="ghost" onClick={() => patchWrap({ header: "" })}>
+              清空头部
+            </Btn>
+          </BtnRow>
+        ) : null}
+      </Section>
+
+      <Section title="文章尾部" desc="同上，这段内容会出现在正文末尾。">
+        <Toggle
+          label="启用尾部"
+          hint={wrap.footer.trim() ? undefined : "还没填内容"}
+          checked={wrap.footerOn}
+          onChange={(v) => patchWrap({ footerOn: v })}
+        />
+        <textarea
+          className="ui-textarea ui-textarea-code"
+          spellCheck={false}
+          rows={7}
+          value={wrap.footer}
+          placeholder={"支持 Markdown，也支持 HTML，例如：\n\n---\n\n**往期推荐**\n\n- [文章一](https://)"}
+          onChange={(e) => patchWrap({ footer: e.target.value })}
+        />
+        <BtnRow>
+          {FOOTER_PRESETS.map((p) => (
+            <Btn key={p.name} onClick={() => patchWrap({ footer: p.text, footerOn: true })} title="套用这个模板">
+              {p.name}
+            </Btn>
+          ))}
+        </BtnRow>
+        {wrap.footer.trim() ? (
+          <BtnRow>
+            <Btn variant="ghost" onClick={() => patchWrap({ footer: "" })}>
+              清空尾部
+            </Btn>
+          </BtnRow>
+        ) : null}
+      </Section>
+
+      <Section title="说明">
+        <p className="ui-section-desc">
+          头尾是<b>叠在正文外面的一层</b>，不会写进 Markdown 里 —— 所以正文永远是干净的，
+          关掉开关就彻底不出现，也不会出现「关掉之后正文里还留着一段」这种事。
+        </p>
+        <p className="ui-section-desc">
+          内容是 Markdown（也可以用 HTML），走的是和正文<b>完全相同</b>的渲染管线，
+          标题、引用、加粗、链接、分割线的样式都和正文一致，复制到公众号不会跑版。
+        </p>
+        <p className="ui-warn">
+          「导出 .md」导出的是<b>纯正文</b>，不含头尾 —— 否则你把 .md 再导入回来，
+          正文里就多了一份，开关打开时会重复出现两次。要带样式的完整成品请用「导出独立 HTML」。
+        </p>
+      </Section>
+    </>
+  );
+}
+
+/* ------------------------------------------------------------------ *
+ * 动效 / 组件
+ *
+ * 卡片里渲染的是**真实的 SVG**（不是截图），所以面板里就能看到它动起来 ——
+ * 插进去之前就知道长什么样、动得对不对。
+ * ------------------------------------------------------------------ */
+
+function FxCard({ preset, onInsert }: { preset: FxPreset; onInsert: () => void }) {
+  return (
+    <button type="button" className="fx-card" onClick={onInsert} title="点击插入到光标处">
+      <span className="fx-stage" dangerouslySetInnerHTML={{ __html: preset.html }} />
+      <span className="fx-meta">
+        <span className="fx-name">{preset.name}</span>
+        <span className="fx-desc">{preset.desc}</span>
+        {preset.interactive ? <span className="fx-tag">需点击触发</span> : null}
+      </span>
+    </button>
+  );
+}
+
+function EffectsPanel({ actions }: { actions: PanelActions }) {
+  const uploads = useEditor((s) => s.uploads);
+  const [imageText, setImageText] = useState("");
+  const [msg, setMsg] = useState<string | null>(null);
+
+  const items = parseImages(imageText);
+  // 没填地址时用占位图预览，让人先看到排版长什么样
+  const previewItems = items.length ? items : placeholderImages(3);
+
+  /** 把最近上传过的图一键填进来，省得一张张复制地址 */
+  const fillRecent = () => {
+    const urls = uploads.slice(0, 9).map((u) => u.url);
+    if (!urls.length) {
+      setMsg("还没有上传过图片。先去「图床」面板传几张，或者直接把图片地址粘进来。");
+      return;
+    }
+    setImageText(urls.join("\n"));
+    setMsg(`已填入最近上传的 ${urls.length} 张图`);
+  };
+
+  return (
+    <>
+      {/* 面板预览用的样式：和 #nice 里那份是同一个函数生成的，不会两边跑版 */}
+      <style dangerouslySetInnerHTML={{ __html: effectsCss(".fx-stage") }} />
+
+      <Section
+        title="动效装饰"
+        desc="点一下插到光标处。这些都是内联 SVG 动画 —— 公众号会丢掉 <style> 标签和 CSS 动画，SVG 是正文里唯一还能动的东西。"
+      >
+        <div className="fx-list">
+          {FX_ANIM.map((p) => (
+            <FxCard key={p.id} preset={p} onInsert={() => actions.onInsertRaw(p.html, p.name)} />
+          ))}
+        </div>
+      </Section>
+
+      <Section
+        title="分割线"
+        desc="同上，点一下插入。都比手打三个减号好看。"
+      >
+        <div className="fx-list fx-list-row">
+          {FX_DIVIDER.map((p) => (
+            <FxCard key={p.id} preset={p} onInsert={() => actions.onInsertRaw(p.html, p.name)} />
+          ))}
+        </div>
+      </Section>
+
+      <Section
+        title="图片排版"
+        desc="一行一个图片地址；地址后面空一格可以跟说明文字（会显示在图下面）。"
+      >
+        <textarea
+          className="ui-textarea ui-textarea-code"
+          spellCheck={false}
+          rows={5}
+          value={imageText}
+          placeholder={"https://cdn.jsdelivr.net/gh/你/图床@main/images/a.png 第一张的说明\nhttps://cdn.jsdelivr.net/gh/你/图床@main/images/b.png 第二张的说明"}
+          onChange={(e) => {
+            setImageText(e.target.value);
+            setMsg(null);
+          }}
+        />
+        <BtnRow>
+          <Btn onClick={fillRecent}>填入最近上传的图</Btn>
+          {imageText ? <Btn variant="ghost" onClick={() => setImageText("")}>清空</Btn> : null}
+        </BtnRow>
+        {msg ? <p className="ui-section-desc">{msg}</p> : null}
+
+        <div className="fx-list">
+          {IMAGE_LAYOUTS.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              className="fx-card"
+              title={`插入「${p.name}」`}
+              onClick={() => {
+                if (previewItems.length < p.min) {
+                  setMsg(`「${p.name}」至少要 ${p.min} 张图`);
+                  return;
+                }
+                actions.onInsertRaw(p.build(items.length ? items : placeholderImages(Math.max(p.min, 3))), p.name);
+              }}
+            >
+              <span
+                className="fx-stage fx-stage-block"
+                dangerouslySetInnerHTML={{ __html: p.build(previewItems.slice(0, p.id === "grid3" ? 6 : 4)) }}
+              />
+              <span className="fx-meta">
+                <span className="fx-name">{p.name}</span>
+                <span className="fx-desc">{p.desc}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+
+        <p className="ui-warn">
+          横向滑动用的是公众号官方认可的横向滚动容器写法（<b>复制粘贴能保住</b>）；
+          堆叠用负 margin + 轻微旋转实现，<b>没有用 position</b> —— 微信可能把 position 整条删掉，
+          那样图会全叠在左上角。插进去之后最好先复制一次粘到公众号后台确认。
+        </p>
+      </Section>
+
+      <Section title="说明">
+        <p className="ui-section-desc">
+          动效靠的是 <b>SVG 的 SMIL 动画</b>（<code>&lt;animate&gt;</code>），不是 CSS 动画。
+          公众号会删掉 <code>&lt;style&gt;</code> 标签，所以 <code>@keyframes</code>、
+          <code>:hover</code>、<code>&lt;details&gt;</code> 折叠这些全都无效 —— 只有 SVG 能活。
+        </p>
+        <p className="ui-section-desc">
+          每个动效的<b>静止状态就等于动画终态</b>：万一某个平台把动画剥掉了，画面仍然是完整的，
+          不会出现「一片空白」或者元素跑到左上角。
+        </p>
+      </Section>
+    </>
+  );
+}
+
 function FormatPanel() {
   const format = useEditor((s) => s.format);
   const setFormat = useEditor((s) => s.setFormat);
@@ -697,23 +981,111 @@ function FormatPanel() {
   );
 }
 
+/**
+ * 文章库。
+ *
+ * 抽成独立组件是为了把搜索框的 state 关在里面 —— 放在 FilePanel 里的话，
+ * 每次输入都会让整个面板（含「本地历史」那个长列表）重渲染一遍。
+ */
+function ArticleList({ actions }: { actions: PanelActions }) {
+  const articles = useEditor((s) => s.articles);
+  const activeId = useEditor((s) => s.activeId);
+  const openArticle = useEditor((s) => s.openArticle);
+  const removeArticle = useEditor((s) => s.removeArticle);
+  const duplicateArticle = useEditor((s) => s.duplicateArticle);
+  const newDocument = useEditor((s) => s.newDocument);
+  const [query, setQuery] = useState("");
+
+  const q = query.trim().toLowerCase();
+  const shown = q
+    ? articles.filter(
+        (a) => a.title.toLowerCase().includes(q) || a.content.toLowerCase().includes(q),
+      )
+    : articles;
+
+  return (
+    <Section
+      title="我的文章"
+      desc={`排版过的每一篇都自动存在这里（最多 ${ARTICLE_LIMIT} 篇），不用手动保存，也不会被下一篇覆盖。`}
+    >
+      <BtnRow>
+        <Btn variant="primary" onClick={newDocument}>
+          ＋ 新建一篇
+        </Btn>
+      </BtnRow>
+
+      {articles.length > 3 ? (
+        <input
+          className="ui-input"
+          type="search"
+          value={query}
+          placeholder="搜标题或正文…"
+          onChange={(e) => setQuery(e.target.value)}
+        />
+      ) : null}
+
+      {shown.length === 0 ? (
+        <Empty>{articles.length ? "没有匹配的文章" : "还没有文章"}</Empty>
+      ) : (
+        <ul className="draft-list">
+          {shown.map((a) => (
+            <li key={a.id} className={`draft-item${a.id === activeId ? " is-active" : ""}`}>
+              <button
+                type="button"
+                className="draft-open"
+                onClick={() => openArticle(a.id)}
+                title={a.id === activeId ? "正在编辑这一篇" : "打开这一篇"}
+              >
+                <span className="draft-title">
+                  {a.id === activeId ? "● " : ""}
+                  {resolvedTitle(a.title, a.content)}
+                </span>
+                <span className="draft-meta">
+                  {new Date(a.updatedAt).toLocaleString("zh-CN", { hour12: false })} ·{" "}
+                  {a.content.length} 字符
+                </span>
+              </button>
+              <button
+                type="button"
+                className="draft-del"
+                title="复制一份"
+                onClick={() => duplicateArticle(a.id)}
+              >
+                ⧉
+              </button>
+              <button
+                type="button"
+                className="draft-del"
+                title="删除这一篇"
+                onClick={() => {
+                  if (window.confirm(`删除「${resolvedTitle(a.title, a.content)}」？\n\n删掉就找不回来了。`)) {
+                    removeArticle(a.id);
+                  }
+                }}
+              >
+                ×
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {q && shown.length ? <Empty>匹配到 {shown.length} 篇</Empty> : null}
+    </Section>
+  );
+}
+
 function FilePanel({ actions }: { actions: PanelActions }) {
-  const drafts = useEditor((s) => s.drafts);
-  const saveDraft = useEditor((s) => s.saveDraft);
-  const openDraft = useEditor((s) => s.openDraft);
-  const removeDraft = useEditor((s) => s.removeDraft);
   const history = useEditor((s) => s.history);
   const snapshot = useEditor((s) => s.snapshot);
   const restoreSnapshot = useEditor((s) => s.restoreSnapshot);
   const removeSnapshot = useEditor((s) => s.removeSnapshot);
-  const newDocument = useEditor((s) => s.newDocument);
   const loadSample = useEditor((s) => s.loadSample);
 
   return (
     <>
       <Section title="文档">
         <BtnRow>
-          <Btn onClick={newDocument}>新建</Btn>
           <Btn onClick={actions.onImport}>导入 .md</Btn>
           <Btn onClick={loadSample}>载入示例</Btn>
         </BtnRow>
@@ -738,37 +1110,7 @@ function FilePanel({ actions }: { actions: PanelActions }) {
         </BtnRow>
       </Section>
 
-      <Section title="本地草稿" desc="存在浏览器 localStorage，最多 50 篇。">
-        <BtnRow>
-          <Btn variant="primary" full onClick={saveDraft}>
-            保存当前草稿
-          </Btn>
-        </BtnRow>
-        {drafts.length === 0 ? (
-          <Empty>还没有草稿</Empty>
-        ) : (
-          <ul className="draft-list">
-            {drafts.map((d) => (
-              <li key={d.id} className="draft-item">
-                <button type="button" className="draft-open" onClick={() => openDraft(d.id)}>
-                  <span className="draft-title">{d.title}</span>
-                  <span className="draft-meta">
-                    {new Date(d.updatedAt).toLocaleString("zh-CN", { hour12: false })}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className="draft-del"
-                  title="删除"
-                  onClick={() => removeDraft(d.id)}
-                >
-                  ×
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Section>
+      <ArticleList actions={actions} />
 
       <Section
         title="本地历史"
@@ -1023,6 +1365,10 @@ export function Panel({
       return <CodeThemePanel />;
     case "image":
       return <ImagePanel actions={actions} />;
+    case "wrap":
+      return <WrapPanel />;
+    case "effects":
+      return <EffectsPanel actions={actions} />;
     case "format":
       return <FormatPanel />;
     case "function":

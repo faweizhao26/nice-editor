@@ -38,6 +38,8 @@ const RAIL: { id: PanelId; label: string; icon: string }[] = [
   { id: "code", label: "代码主题", icon: "M8 6l-4 6 4 6 M16 6l4 6-4 6 M13 4l-2 16" },
   { id: "image", label: "图床", icon: "M4 5h16v14H4z M4 15l4.5-4.5 3 3L15 10l5 5 M8.5 9.5h.01" },
   { id: "format", label: "格式", icon: "M5 6h14 M5 12h9 M5 18h12" },
+  { id: "wrap", label: "头尾", icon: "M4 4h16v4H4z M4 16h16v4H4z M4 11h16" },
+  { id: "effects", label: "动效", icon: "M12 3l1.9 4.6L18.5 9l-4.6 1.9L12 15.5 10.1 10.9 5.5 9l4.6-1.4z M18 15l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z" },
   { id: "function", label: "功能", icon: "M12 3l2.5 6H21l-5 4 2 6-6-4-6 4 2-6-5-4h6.5z" },
   { id: "view", label: "视图", icon: "M3 5h18v14H3z M9 5v14" },
   { id: "help", label: "帮助", icon: "M12 17h.01 M9.5 9a2.5 2.5 0 115 .5c0 1.5-2.5 2-2.5 3.5 M12 21a9 9 0 100-18 9 9 0 000 18z" },
@@ -79,6 +81,9 @@ export default function EditorApp() {
   const snapshot = useEditor((s) => s.snapshot);
   const upload = useEditor((s) => s.upload);
   const pushUpload = useEditor((s) => s.pushUpload);
+  const saveActive = useEditor((s) => s.saveActive);
+  const flushActive = useEditor((s) => s.flushActive);
+  const wrap = useEditor((s) => s.wrap);
 
   const [editorOpen, setEditorOpen] = useState(true);
   const [previewOpen, setPreviewOpen] = useState(true);
@@ -130,7 +135,9 @@ export default function EditorApp() {
 
   /* ---------------- Markdown → HTML ---------------- */
   const deferredContent = useDeferredValue(content);
-  const html = useMemo(() => {
+
+  /** 只有正文的 HTML：字数统计按这个算，头尾不该算进「我写了多少字」 */
+  const bodyHtml = useMemo(() => {
     const md = createParser({ linkToFoot });
     try {
       return md.render(deferredContent);
@@ -141,6 +148,28 @@ export default function EditorApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deferredContent, linkToFoot, renderTick]);
 
+  /**
+   * 预览用的 HTML = 头部 + 正文 + 尾部。
+   *
+   * 头尾是**叠在渲染结果外面**的一层，不写进 Markdown 源文 —— 所以正文永远干净，
+   * 关掉开关就彻底不出现。它们和正文走同一条 markdown-it 管线、同样在 #nice 作用域里，
+   * 于是主题 CSS、juice 内联、复制到公众号全都自动生效，格式不会和正文脱节。
+   */
+  const html = useMemo(() => {
+    const md = createParser({ linkToFoot });
+    const render = (src: string) => {
+      try {
+        return md.render(src);
+      } catch (e) {
+        return `<p style="color:#c00">头尾渲染失败：${String(e)}</p>`;
+      }
+    };
+    const parts = [bodyHtml];
+    if (wrap.headerOn && wrap.header.trim()) parts.unshift(render(wrap.header));
+    if (wrap.footerOn && wrap.footer.trim()) parts.push(render(wrap.footer));
+    return parts.join("\n");
+  }, [bodyHtml, wrap.headerOn, wrap.header, wrap.footerOn, wrap.footer, linkToFoot]);
+
   const styleStack = useMemo(
     () => buildStyleStack({ themeId, codeThemeId, format, customCss, isMacCode }),
     [themeId, codeThemeId, format, customCss, isMacCode],
@@ -148,12 +177,12 @@ export default function EditorApp() {
 
   /* ---------------- 数学公式排版 ---------------- */
   useEffect(() => {
-    if (!hasMath(deferredContent)) return;
+    if (!hasMath(deferredContent) && !hasMath(wrap.header) && !hasMath(wrap.footer)) return;
     const timer = window.setTimeout(() => {
       void typesetMath(niceRef.current);
     }, 260);
     return () => window.clearTimeout(timer);
-  }, [html, deferredContent]);
+  }, [html, deferredContent, wrap.header, wrap.footer]);
 
   /* ---------------- 同步滚动 ---------------- */
   useEffect(() => {
@@ -339,6 +368,31 @@ export default function EditorApp() {
     await handleImageFiles(files, view ? view.state.selection.main.head : Number.MAX_SAFE_INTEGER);
   }, [handleImageFiles, editorView]);
 
+  /**
+   * 动效 / 组件：把一段 HTML 插到光标处。
+   *
+   * 前后各留一个空行是必须的 —— markdown-it 的 HTML 块规则到空行就结束，
+   * 紧贴着正文插进去的话，后半截 HTML 会被当成普通文字转义出来。
+   */
+  const handleInsertRaw = useCallback(
+    (html: string, label: string) => {
+      const view = editorView;
+      if (!view) {
+        showToast("编辑器还没就绪，稍后再试");
+        return;
+      }
+      const pos = view.state.selection.main.head;
+      view.dispatch({
+        changes: { from: pos, insert: `\n\n${html}\n\n` },
+        userEvent: "input",
+        scrollIntoView: true,
+      });
+      view.focus();
+      showToast(`已插入「${label}」`);
+    },
+    [editorView, showToast],
+  );
+
   /** 上传记录里的「插入」按钮：在光标处补一段 Markdown */
   const handleInsertText = useCallback(
     (text: string) => {
@@ -412,13 +466,45 @@ export default function EditorApp() {
     onCopy: handleCopy,
     onPickImages: () => void handlePickImages(),
     onInsertText: handleInsertText,
+    onInsertRaw: handleInsertRaw,
   };
 
   /**
    * 统计按**渲染后**的正文算（`html` 上面已经算好了，不重新解析 Markdown）。
    * 用 `content.length` 会把 `#`、`**`、表格竖线、URL 全算进去 —— 实测虚高 74%。
    */
-  const stats = useMemo(() => textStats(html, content), [html, content]);
+  const stats = useMemo(() => textStats(bodyHtml, content), [bodyHtml, content]);
+
+  /* ---------------- 文章库自动保存 ---------------- */
+  /**
+   * 输入停下来 500ms 后，把当前状态写回文章库里这一篇。
+   *
+   * 依赖数组里带上了主题和格式：换主题、调字号也算「这篇被改过」，
+   * 下次从文章库打开它时应该还是你调完的样子。
+   */
+  useEffect(() => {
+    if (!hydrated) return;
+    const timer = window.setTimeout(saveActive, 500);
+    return () => window.clearTimeout(timer);
+  }, [hydrated, saveActive, title, content, themeId, codeThemeId, customCss, format]);
+
+  /**
+   * 关页面 / 切到后台时立刻落盘。
+   * 文章库的写盘是防抖的（见 store 里的说明），不补这一下的话，
+   * 「改完最后一句就关标签页」会丢掉最后几秒的输入。
+   */
+  useEffect(() => {
+    const onHide = () => flushActive();
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") flushActive();
+    };
+    window.addEventListener("pagehide", onHide);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("pagehide", onHide);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [flushActive]);
 
   /* ---------------- 自动历史快照 ---------------- */
   // 每 3 分钟留一份，避免误操作丢掉整篇文章。内容没变时 snapshot 内部会跳过。

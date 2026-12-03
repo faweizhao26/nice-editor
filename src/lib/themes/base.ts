@@ -1,10 +1,18 @@
+import { effectsCss } from "../effects";
+
 /**
  * 结构基线：所有主题共用。
  * 只做「骨架归一化」——把 markdown 生成的 HTML 结构（table-container / li>section /
  * pre.custom / footnotes / imageflow 等）整理成微信能正确渲染的形态，不涉及配色。
  * 主题 CSS 会在它之后加载，因此同名属性会被主题覆盖。
+ *
+ * 动效 / 图片排版那套样式（`.nice-scroll`、`.nice-stack`、`.nice-grid`…）不写在这里，
+ * 而是放在 `lib/effects.ts` 里由 `effectsCss()` 生成 —— 因为「动效」面板的预览区
+ * 也要用同一份样式，两边共用一份定义才不会出现「面板里好看、插进去跑版」。
  */
-export const BASE_CSS = `
+export const BASE_CSS =
+  `
+
 /* ---------- 全局 ---------- */
 #nice {
   word-break: break-word;
@@ -231,20 +239,29 @@ export const BASE_CSS = `
 }
 
 /* ---------- 横屏滑动幻灯片 ---------- */
+/* 用 inline-block + nowrap 而不是 flex：微信官方把「横向滚动容器」列进了豁免白名单，
+   但 flex 是否被保留各家实测结论冲突。这条写法没有争议。 */
 #nice .nice-imageflow {
   display: block;
   overflow-x: auto;
+  overflow-y: hidden;
+  white-space: nowrap;
   margin: 14px 0;
+  -webkit-overflow-scrolling: touch;
+  scroll-snap-type: x mandatory;
 }
 #nice .nice-imageflow-inner {
-  display: flex;
-  gap: 8px;
-  width: max-content;
+  display: block;
+  white-space: nowrap;
 }
 #nice .nice-imageflow-item {
-  flex: 0 0 auto;
+  display: inline-block;
+  vertical-align: top;
+  white-space: normal;
   width: 68vw;
   max-width: 320px;
+  margin-right: 8px;
+  scroll-snap-align: center;
 }
 #nice .nice-imageflow-item img {
   width: 100%;
@@ -313,4 +330,4 @@ export const BASE_CSS = `
 #nice dd {
   margin: 0 0 0 18px;
 }
-`;
+` + effectsCss("#nice");
