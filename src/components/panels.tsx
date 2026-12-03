@@ -4,9 +4,30 @@ import { useState } from "react";
 import { useEditor, type PanelId } from "@/store/editor";
 import { ALL_THEMES, CODE_THEMES, getTheme } from "@/lib/themes";
 import { FORMAT_PRESETS, FONT_STACKS, contrastRatio, type FormatState } from "@/lib/format";
-import { HISTORY_LIMIT } from "@/lib/storage";
+import { HISTORY_LIMIT, UPLOAD_LIMIT } from "@/lib/storage";
+import {
+  UPLOADERS,
+  formatBytes,
+  imageMarkdown,
+  testUploader,
+  type CustomConfig,
+  type TestResult,
+  type UploaderId,
+} from "@/lib/upload";
+import { copyPlainText } from "@/lib/inline";
 import type { TextStats } from "@/lib/stats";
-import { Btn, BtnRow, ColorField, Empty, Field, Section, SelectField, SliderField, Toggle } from "./ui";
+import {
+  Btn,
+  BtnRow,
+  ColorField,
+  Empty,
+  Field,
+  Section,
+  SelectField,
+  SliderField,
+  TextField,
+  Toggle,
+} from "./ui";
 
 export interface PanelActions {
   onImport: () => void;
@@ -22,6 +43,10 @@ export interface PanelActions {
   onInsertTable: (rows: number, cols: number) => void;
   /** 表格：给光标所在的表格增删行列 */
   onTableOp: (op: "row" | "col" | "delRow" | "delCol") => void;
+  /** 图床：选本地图片上传 */
+  onPickImages: () => void;
+  /** 在光标处插入一段文本（上传记录里的「插入」按钮用） */
+  onInsertText: (text: string) => void;
 }
 
 /** 从 highlight.js 主题 CSS 里抠出底色和字色，用来画色卡 */
@@ -142,6 +167,410 @@ function CodeThemePanel() {
           checked={isMacCode}
           onChange={(v) => patch({ isMacCode: v })}
         />
+      </Section>
+    </>
+  );
+}
+
+/* ------------------------------------------------------------------ *
+ * 图床
+ * ------------------------------------------------------------------ */
+
+/**
+ * 自定义接口的一键预设。
+ *
+ * 这几个字段（字段名、返回地址的路径）是最容易填错的地方：
+ * 填错了接口会返回 200，只是 JSON 里根本没有地址，报错信息还往往语焉不详。
+ * 直接把「能用的那一份」给出来，比写一段文档有用。
+ */
+const CUSTOM_PRESETS: { name: string; cfg: CustomConfig }[] = [
+  {
+    name: "PicGo 本地服务",
+    cfg: {
+      url: "http://127.0.0.1:36677/upload",
+      mode: "multipart",
+      field: "files",
+      headers: "",
+      resultPath: "result.0",
+    },
+  },
+  {
+    name: "SM.MS 接口",
+    cfg: {
+      url: "https://sm.ms/api/v2/upload",
+      mode: "multipart",
+      field: "smfile",
+      headers: '{\n  "Authorization": "你的 token"\n}',
+      resultPath: "data.url",
+    },
+  },
+  {
+    name: "自建 /api/upload",
+    cfg: {
+      url: "https://example.com/api/upload",
+      mode: "multipart",
+      field: "file",
+      headers: "",
+      resultPath: "data.url",
+    },
+  },
+];
+
+function GithubFields() {
+  const github = useEditor((s) => s.upload.github);
+  const patchUpload = useEditor((s) => s.patchUpload);
+  const set = (p: Partial<typeof github>) => patchUpload({ github: { ...github, ...p } });
+
+  return (
+    <Section
+      title="GitHub 图床"
+      desc="图片会作为一次 commit 提交进你的仓库。建议单独建一个公开仓库专门放图，token 也只授权这一个仓库。"
+    >
+      <TextField
+        label="Token"
+        type="password"
+        value={github.token}
+        placeholder="ghp_… / github_pat_…"
+        hint="只存在本机"
+        onChange={(v) => set({ token: v })}
+      />
+      <p className="ui-section-desc">
+        classic token 勾 <b>repo</b>（公开仓库 <b>public_repo</b> 就够）；fine-grained token 需要{" "}
+        <b>Contents: Read and write</b>。
+      </p>
+
+      <TextField label="owner" value={github.owner} placeholder="你的用户名或组织名" onChange={(v) => set({ owner: v })} />
+      <TextField label="repo" value={github.repo} placeholder="专门放图的仓库名" onChange={(v) => set({ repo: v })} />
+      <TextField label="分支" value={github.branch} placeholder="main" onChange={(v) => set({ branch: v })} />
+      <TextField label="目录" value={github.dir} placeholder="images" hint="留空为根目录" onChange={(v) => set({ dir: v })} />
+
+      <SelectField
+        label="取图域名"
+        value={github.cdn}
+        onChange={(v) => set({ cdn: v })}
+        options={[
+          { value: "jsdelivr", label: "jsDelivr CDN（推荐）" },
+          { value: "raw", label: "raw.githubusercontent.com" },
+          { value: "custom", label: "自定义域名 / CDN" },
+        ]}
+      />
+      {github.cdn === "custom" ? (
+        <TextField
+          label="域名前缀"
+          value={github.customCdn}
+          placeholder="https://img.example.com"
+          mono
+          onChange={(v) => set({ customCdn: v })}
+        />
+      ) : null}
+      {github.cdn !== "custom" ? (
+        <p className="ui-warn">
+          国内网络访问 <b>raw.githubusercontent.com</b> 很不稳定，公众号文章里的图可能加载不出来。
+          面向国内读者时优先用 jsDelivr，或者给仓库绑一个自己的域名 / CDN。
+        </p>
+      ) : null}
+    </Section>
+  );
+}
+
+function CustomFields() {
+  const custom = useEditor((s) => s.upload.custom);
+  const patchUpload = useEditor((s) => s.patchUpload);
+  const set = (p: Partial<typeof custom>) => patchUpload({ custom: { ...custom, ...p } });
+
+  return (
+    <Section title="自定义接口" desc="一个「POST 图片、返回地址」的接口。下面三个预设覆盖了最常见的几种。">
+      <BtnRow>
+        {CUSTOM_PRESETS.map((p) => (
+          <Btn key={p.name} onClick={() => set(p.cfg)}>
+            {p.name}
+          </Btn>
+        ))}
+      </BtnRow>
+
+      <TextField label="接口地址" value={custom.url} placeholder="https://…/upload" mono onChange={(v) => set({ url: v })} />
+
+      <SelectField
+        label="请求方式"
+        value={custom.mode}
+        onChange={(v) => set({ mode: v })}
+        options={[
+          { value: "multipart", label: "multipart 表单（推荐）" },
+          { value: "picgo", label: "PicGo JSON 协议" },
+        ]}
+      />
+
+      {custom.mode === "multipart" ? (
+        <TextField
+          label="表单字段名"
+          value={custom.field}
+          placeholder="file"
+          hint="PicGo 用 files，SM.MS 用 smfile"
+          mono
+          onChange={(v) => set({ field: v })}
+        />
+      ) : (
+        <p className="ui-section-desc">
+          JSON 协议会 POST <code>{`{ "list": ["data:image/png;base64,…"] }`}</code>，
+          适合 PicGo-Server 2.2+。
+        </p>
+      )}
+
+      <Field label="额外请求头" hint="JSON">
+        <textarea
+          className="ui-textarea ui-textarea-code"
+          rows={3}
+          spellCheck={false}
+          value={custom.headers}
+          placeholder={'{ "Authorization": "Bearer xxx" }'}
+          onChange={(e) => set({ headers: e.target.value })}
+        />
+      </Field>
+
+      <TextField
+        label="取地址路径"
+        value={custom.resultPath}
+        placeholder="data.url"
+        hint="留空则自动猜"
+        mono
+        onChange={(v) => set({ resultPath: v })}
+      />
+      <p className="ui-section-desc">
+        支持 <code>data.url</code> / <code>result.0</code> / <code>result[0].url</code> 这类写法，
+        指向响应 JSON 里图片地址的位置。
+      </p>
+
+      <p className="ui-warn">
+        页面是 <b>https</b>，接口如果是 <b>http</b>（PicGo 本地服务除外，localhost 被浏览器视为安全来源），
+        请求会被浏览器拦下。另外接口必须允许跨域（CORS），否则同样传不上去。
+      </p>
+    </Section>
+  );
+}
+
+function SmmsFields() {
+  const smms = useEditor((s) => s.upload.smms);
+  const patchUpload = useEditor((s) => s.patchUpload);
+
+  return (
+    <Section title="SM.MS" desc="在 SM.MS 个人中心生成 API token 后填到这里。">
+      <TextField
+        label="API Token"
+        type="password"
+        value={smms.token}
+        placeholder="留空则匿名上传（限流很紧）"
+        hint="只存在本机"
+        onChange={(v) => patchUpload({ smms: { token: v } })}
+      />
+      <p className="ui-section-desc">
+        Token 获取地址：
+        <a href="https://sm.ms/home/apitoken" target="_blank" rel="noreferrer">
+          sm.ms/home/apitoken
+        </a>
+      </p>
+    </Section>
+  );
+}
+
+function ImagePanel({ actions }: { actions: PanelActions }) {
+  const upload = useEditor((s) => s.upload);
+  const patchUpload = useEditor((s) => s.patchUpload);
+  const uploads = useEditor((s) => s.uploads);
+  const removeUpload = useEditor((s) => s.removeUpload);
+  const clearUploads = useEditor((s) => s.clearUploads);
+
+  const [testing, setTesting] = useState(false);
+  const [result, setResult] = useState<TestResult | null>(null);
+  const [copied, setCopied] = useState<string | null>(null);
+
+  const runTest = async () => {
+    setTesting(true);
+    setResult(null);
+    const r = await testUploader(upload);
+    setResult(r);
+    setTesting(false);
+  };
+
+  const copyUrl = async (url: string) => {
+    const ok = await copyPlainText(url);
+    if (!ok) return;
+    setCopied(url);
+    window.setTimeout(() => setCopied((c) => (c === url ? null : c)), 1600);
+  };
+
+  return (
+    <>
+      <Section
+        title="图床"
+        desc="图片上传到哪里。配置（含 token）只存在本机浏览器，不会发给任何第三方 —— 这个站点是纯静态的，没有服务器可以收。"
+      >
+        <div className="host-list">
+          {UPLOADERS.map((u) => (
+            <button
+              key={u.id}
+              type="button"
+              className={`host-card${upload.uploader === u.id ? " is-active" : ""}`}
+              onClick={() => {
+                patchUpload({ uploader: u.id as UploaderId });
+                setResult(null);
+              }}
+            >
+              <span className="host-head">
+                <span className="host-name">{u.name}</span>
+                <span className="host-badge">{u.badge}</span>
+              </span>
+              <span className="host-desc">{u.desc}</span>
+            </button>
+          ))}
+        </div>
+
+        {upload.uploader === "base64" ? (
+          <p className="ui-warn">
+            本地内嵌的图片是 <b>data URI</b>：公众号、知乎复制过去会<b>整张图丢失</b>，
+            正文体积也会涨约 33%。自己预览和导出 HTML 没问题，正式发文请换成真图床。
+          </p>
+        ) : null}
+      </Section>
+
+      {upload.uploader === "github" ? <GithubFields /> : null}
+      {upload.uploader === "custom" ? <CustomFields /> : null}
+      {upload.uploader === "smms" ? <SmmsFields /> : null}
+
+      <Section title="上传行为">
+        <Toggle
+          label="粘贴 / 拖拽自动上传"
+          hint="截图直接 ⌘V 就能传"
+          checked={upload.autoUpload}
+          onChange={(v) => patchUpload({ autoUpload: v })}
+        />
+        <Toggle
+          label="上传前压缩"
+          hint="等比缩放 + 重新编码"
+          checked={upload.compress}
+          onChange={(v) => patchUpload({ compress: v })}
+        />
+        {upload.compress ? (
+          <>
+            <SliderField
+              label="最大宽度"
+              value={upload.maxWidth}
+              min={640}
+              max={2560}
+              step={80}
+              unit="px"
+              onChange={(v) => patchUpload({ maxWidth: v })}
+            />
+            <SliderField
+              label="JPEG 质量"
+              value={upload.quality}
+              min={0.5}
+              max={1}
+              step={0.05}
+              onChange={(v) => patchUpload({ quality: v })}
+            />
+            <p className="ui-section-desc">
+              截图 / 透明背景优先保持 PNG；万一重编码后反而更大（照片存成的 PNG 很常见），
+              会自动转 JPEG 并合成白底。GIF、SVG 原样上传。
+              <b>压缩永远不会让图片变大</b>，实在压不下去就用原图。
+            </p>
+          </>
+        ) : null}
+        <SelectField
+          label="文件名"
+          value={upload.nameMode}
+          onChange={(v) => patchUpload({ nameMode: v })}
+          options={[
+            { value: "hash", label: "内容哈希（天然去重）" },
+            { value: "date", label: "日期时间" },
+            { value: "origin", label: "保留原文件名" },
+          ]}
+        />
+        <Toggle
+          label="alt 用原文件名"
+          hint="否则统一写「图片」"
+          checked={upload.altFromName}
+          onChange={(v) => patchUpload({ altFromName: v })}
+        />
+      </Section>
+
+      <Section title="上传" desc="也可以直接把图片拖进左边的编辑区，或者用 ⌘⇧U / Ctrl+Shift+U 选图。">
+        <BtnRow>
+          <Btn variant="primary" onClick={actions.onPickImages}>
+            上传图片
+          </Btn>
+          <Btn onClick={runTest}>{testing ? "检测中…" : "测试图床"}</Btn>
+        </BtnRow>
+        {result ? (
+          <p className={result.ok ? "ui-ok" : "ui-warn"}>
+            {result.message}
+            {result.url ? (
+              <>
+                {" "}
+                <a href={result.url} target="_blank" rel="noreferrer">
+                  打开测试图
+                </a>
+              </>
+            ) : null}
+          </p>
+        ) : null}
+      </Section>
+
+      <Section
+        title="上传记录"
+        desc={`最近上传的 ${UPLOAD_LIMIT} 张，只记地址不存图片。点 ⧉ 复制地址，点 ↵ 插到光标处。`}
+      >
+        {uploads.length === 0 ? (
+          <Empty>还没有上传过图片</Empty>
+        ) : (
+          <>
+            <ul className="upload-list">
+              {uploads.map((u) => (
+                <li key={u.id} className="upload-item">
+                  {/* data URI 可能有几百 KB，塞进列表里渲染会明显卡顿，所以只给外链画缩略图 */}
+                  {u.url.startsWith("http") ? (
+                    <img className="upload-thumb" src={u.url} alt="" loading="lazy" />
+                  ) : (
+                    <span className="upload-thumb upload-thumb-text">内嵌</span>
+                  )}
+                  <span className="upload-body">
+                    <span className="upload-name" title={u.url}>
+                      {u.name}
+                    </span>
+                    <span className="upload-meta">
+                      {formatBytes(u.size)} · {new Date(u.ts).toLocaleString("zh-CN", { hour12: false })}
+                    </span>
+                  </span>
+                  <span className="upload-ops">
+                    <button type="button" className="ui-mini" title="复制图片地址" onClick={() => copyUrl(u.url)}>
+                      {copied === u.url ? "✓" : "⧉"}
+                    </button>
+                    <button
+                      type="button"
+                      className="ui-mini"
+                      title="插入到光标处"
+                      onClick={() => actions.onInsertText(imageMarkdown(u.url, u.name, upload.altFromName))}
+                    >
+                      ↵
+                    </button>
+                    <button
+                      type="button"
+                      className="ui-mini"
+                      title="从记录里删掉（不会删图床上的文件）"
+                      onClick={() => removeUpload(u.id)}
+                    >
+                      ×
+                    </button>
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <BtnRow>
+              <Btn variant="danger" onClick={() => window.confirm("清空上传记录？图床上的图片不会被删。") && clearUploads()}>
+                清空记录
+              </Btn>
+            </BtnRow>
+          </>
+        )}
       </Section>
     </>
   );
@@ -509,6 +938,7 @@ const SHORTCUTS: [string, string][] = [
   ["⌘/Ctrl + ⇧ + .", "引用"],
   ["⌘/Ctrl + ⇧ + C", "代码块"],
   ["⌘/Ctrl + ⇧ + M", "公式块"],
+  ["⌘/Ctrl + ⇧ + U", "上传图片"],
   ["⌘/Ctrl + ⇧ + T", "表格"],
   ["⌘/Ctrl + ⌥ + F", "一键格式化"],
   ["⌘/Ctrl + F", "查找替换"],
@@ -584,6 +1014,8 @@ export function Panel({
       return <ThemePanel />;
     case "code":
       return <CodeThemePanel />;
+    case "image":
+      return <ImagePanel actions={actions} />;
     case "format":
       return <FormatPanel />;
     case "function":

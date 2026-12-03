@@ -306,6 +306,10 @@ button {
   flex-direction: column;
   gap: 9px;
 }
+/* 正文里的补充说明：外边距交给父级 gap，否则会和相邻控件叠出一段空档 */
+.ui-section-body > .ui-section-desc {
+  margin: 0;
+}
 
 .ui-field {
   display: flex;
@@ -408,14 +412,15 @@ button {
   max-width: 96px;
 }
 
-/* 颜色对比度过低时的提醒（格式面板） */
+/* 颜色对比度过低时的提醒（格式面板 / 图床面板） */
 .ui-warn {
-  margin: 10px 0 0;
+  margin: 0;
   padding: 8px 10px;
   border-left: 3px solid var(--danger);
   border-radius: 4px;
   background: color-mix(in srgb, var(--danger) 10%, transparent);
-  color: var(--foreground);
+  /* 注意是 --fg，不是 --foreground：写错的话 var() 无效，颜色会退化成继承 */
+  color: var(--fg);
   font-size: 12px;
   line-height: 1.6;
 }
@@ -744,6 +749,139 @@ button {
 }
 
 /* ==========================================================================
+   图床
+   ========================================================================== */
+
+/* 自检通过 / 提示信息（与 .ui-warn 对称） */
+.ui-ok {
+  margin: 0;
+  padding: 8px 10px;
+  border-left: 3px solid var(--accent);
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--fg);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+/* ---- 图床选择卡片 ---- */
+.host-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.host-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--panel-2);
+  cursor: pointer;
+  text-align: left;
+}
+.host-card:hover {
+  border-color: var(--border-strong);
+}
+.host-card.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.host-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.host-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--fg);
+}
+.host-badge {
+  flex: 0 0 auto;
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+.host-card.is-active .host-badge {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+/* 说明文字最多两行，卡片高度才不会被长短不一的描述撑得参差不齐 */
+.host-desc {
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* ---- 上传记录 ---- */
+.upload-list {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.upload-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 6px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--panel-2);
+}
+.upload-thumb {
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  border-radius: 5px;
+  object-fit: cover;
+  background: var(--panel);
+  border: 1px solid var(--border);
+}
+.upload-thumb-text {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  color: var(--muted-2);
+}
+.upload-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.upload-name {
+  font-size: 11.5px;
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.upload-meta {
+  font-size: 10px;
+  color: var(--muted-2);
+}
+.upload-ops {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 3px;
+}
+
+/* ==========================================================================
    工作区
    ========================================================================== */
 .workbench {
@@ -763,6 +901,8 @@ button {
 .pane-editor {
   border-right: 1px solid var(--border);
   background: var(--panel);
+  /* 拖拽上传的提示浮层要相对它定位 */
+  position: relative;
 }
 .pane-preview {
   background: var(--bg);
@@ -814,6 +954,34 @@ button {
   color: var(--accent);
   border-color: var(--accent);
   background: var(--accent-soft);
+}
+.seg:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.pane-head-count {
+  white-space: nowrap;
+}
+
+/* 拖拽图片进入编辑区时的浮层 */
+.pane-editor.is-dragging .pane-body {
+  opacity: 0.45;
+}
+.drop-hint {
+  position: absolute;
+  inset: 36px 0 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px dashed var(--accent);
+  border-radius: 10px;
+  margin: 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+  pointer-events: none;
 }
 
 .pane-body {

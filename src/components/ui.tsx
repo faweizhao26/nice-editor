@@ -103,6 +103,38 @@ export function ColorField({
   );
 }
 
+export function TextField({
+  label,
+  value,
+  onChange,
+  placeholder,
+  hint,
+  type = "text",
+  mono,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  placeholder?: string;
+  hint?: string;
+  type?: "text" | "password";
+  mono?: boolean;
+}) {
+  return (
+    <Field label={label} hint={hint}>
+      <input
+        className={`ui-input${mono ? " ui-input-mono" : ""}`}
+        type={type}
+        value={value}
+        placeholder={placeholder}
+        spellCheck={false}
+        autoComplete="off"
+        onChange={(e) => onChange(e.target.value)}
+      />
+    </Field>
+  );
+}
+
 export function SelectField<T extends string>({
   label,
   value,

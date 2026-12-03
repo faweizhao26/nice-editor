@@ -12,6 +12,7 @@ import { buildStandaloneHtml, downloadFile, pickMarkdownFile } from "@/lib/stora
 import { buildShareUrl, clearShareHash, readShareFromLocation, shareUrlHint } from "@/lib/share";
 import { formatMarkdown } from "@/lib/formatDoc";
 import { textStats } from "@/lib/stats";
+import { formatBytes, imageMarkdown, isPublicHosted, pickImageFiles, uploadOne } from "@/lib/upload";
 import {
   insertTable,
   tableAddColumn,
@@ -28,6 +29,7 @@ const RAIL: { id: PanelId; label: string; icon: string }[] = [
   { id: "file", label: "文件", icon: "M4 3h7l5 5v13H4z M11 3v5h5" },
   { id: "theme", label: "主题", icon: "M12 3a9 9 0 100 18 3 3 0 000-6 3 3 0 010-6 3 3 0 000-6z" },
   { id: "code", label: "代码主题", icon: "M8 6l-4 6 4 6 M16 6l4 6-4 6 M13 4l-2 16" },
+  { id: "image", label: "图床", icon: "M4 5h16v14H4z M4 15l4.5-4.5 3 3L15 10l5 5 M8.5 9.5h.01" },
   { id: "format", label: "格式", icon: "M5 6h14 M5 12h9 M5 18h12" },
   { id: "function", label: "功能", icon: "M12 3l2.5 6H21l-5 4 2 6-6-4-6 4 2-6-5-4h6.5z" },
   { id: "view", label: "视图", icon: "M3 5h18v14H3z M9 5v14" },
@@ -68,11 +70,15 @@ export default function EditorApp() {
   const loadSample = useEditor((s) => s.loadSample);
   const loadShared = useEditor((s) => s.loadShared);
   const snapshot = useEditor((s) => s.snapshot);
+  const upload = useEditor((s) => s.upload);
+  const pushUpload = useEditor((s) => s.pushUpload);
 
   const [editorOpen, setEditorOpen] = useState(true);
   const [previewOpen, setPreviewOpen] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [dragging, setDragging] = useState(false);
 
   /** 布局三态：双栏 → 只看预览 → 只看编辑 → 双栏 */
   const layoutMode: "both" | "preview" | "editor" =
@@ -226,6 +232,115 @@ export default function EditorApp() {
     window.setTimeout(() => document.body.classList.remove("printing"), 800);
   }, []);
 
+  /* ---------------- 图床 ---------------- */
+
+  /** 把正文里的占位符换成最终结果；占位符被用户删掉了就退回「插到光标处」 */
+  const replaceOnce = useCallback((view: EditorView, needle: string, replacement: string) => {
+    const idx = view.state.doc.toString().indexOf(needle);
+    if (idx < 0) {
+      const at = view.state.selection.main.head;
+      view.dispatch({ changes: { from: at, insert: replacement }, userEvent: "input" });
+      return;
+    }
+    view.dispatch({
+      changes: { from: idx, to: idx + needle.length, insert: replacement },
+      userEvent: "input",
+    });
+  }, []);
+
+  /**
+   * 粘贴 / 拖拽 / 选图 统一走这里。
+   *
+   * 先插占位符再逐张替换，而不是「等全部传完再插」：
+   * 传 5 张图可能要十几秒，中间正文毫无反应，用户会以为没生效然后重复粘贴。
+   * 占位符还能保证**多张图的顺序和插入位置**跟用户操作时一致 ——
+   * 上传是异步的，谁先回来不一定。
+   */
+  const handleImageFiles = useCallback(
+    async (files: File[], insertAt: number) => {
+      const view = editorView;
+      if (!view) {
+        showToast("编辑器还没就绪，稍后再试");
+        return;
+      }
+      if (!upload.autoUpload) {
+        showToast("检测到图片：去「图床」面板打开「粘贴 / 拖拽自动上传」，之后就能直接传图");
+        return;
+      }
+
+      const settings = upload; // 一次上传过程中不改配置，避免中途换图床导致半路失败
+      const marks = files.map(() => `<!--uploading:${Math.random().toString(36).slice(2, 8)}-->`);
+      const block = marks.join("\n\n");
+      const pos = Math.max(0, Math.min(insertAt, view.state.doc.length));
+      view.dispatch({
+        changes: { from: pos, insert: `${block}\n\n` },
+        selection: { anchor: pos + block.length + 2 },
+        scrollIntoView: true,
+        userEvent: "input",
+      });
+
+      setUploading(true);
+      let ok = 0;
+      let failed = 0;
+      let before = 0;
+      let after = 0;
+
+      for (let i = 0; i < files.length; i++) {
+        try {
+          const r = await uploadOne(files[i], settings);
+          replaceOnce(view, marks[i], imageMarkdown(r.url, r.name, settings.altFromName));
+          pushUpload({ url: r.url, name: r.name, size: r.size, uploader: settings.uploader });
+          before += r.originalSize;
+          after += r.size;
+          ok += 1;
+        } catch (e) {
+          replaceOnce(view, marks[i], "");
+          failed += 1;
+          showToast(`「${files[i].name}」上传失败：${e instanceof Error ? e.message : String(e)}`);
+        }
+      }
+      setUploading(false);
+
+      if (!ok) return;
+      /**
+       * 本地内嵌是默认图床（零配置），但公众号、知乎会丢掉 data URI 图片。
+       * 上传成功时就要说清楚，不能等用户复制到公众号发现图没了才知道。
+       */
+      if (!isPublicHosted(settings)) {
+        showToast(`已内嵌 ${ok} 张图片（本地 data URI）：公众号 / 知乎会丢掉，正式发文请到「图床」面板换一个`);
+        return;
+      }
+      const saved = before > after ? `，${formatBytes(before)} → ${formatBytes(after)}` : "";
+      showToast(`已上传 ${ok} 张图片${saved}${failed ? `，${failed} 张失败` : ""}`);
+    },
+    [editorView, upload, pushUpload, showToast, replaceOnce],
+  );
+
+  /**
+   * 注意依赖里**不能**放 `content.length`：正文一变这个回调就是新的，
+   * 而它被传进 `MdEditor` 的 `useMemo` 依赖数组 —— 每敲一个字都会重建一次
+   * CodeMirror 的扩展列表。插到末尾的位置改成从 view 里现取。
+   */
+  const handlePickImages = useCallback(async () => {
+    const files = await pickImageFiles();
+    if (!files.length) return;
+    const view = editorView;
+    await handleImageFiles(files, view ? view.state.selection.main.head : Number.MAX_SAFE_INTEGER);
+  }, [handleImageFiles, editorView]);
+
+  /** 上传记录里的「插入」按钮：在光标处补一段 Markdown */
+  const handleInsertText = useCallback(
+    (text: string) => {
+      const view = editorView;
+      if (!view) return;
+      const pos = view.state.selection.main.head;
+      view.dispatch({ changes: { from: pos, insert: `\n\n${text}\n\n` }, userEvent: "input" });
+      view.focus();
+      showToast("已插入到光标处");
+    },
+    [editorView, showToast],
+  );
+
   /** 生成分享链接：正文 + 主题 + 格式全部编码进 URL 的 fragment */
   const handleShare = useCallback(async () => {
     const url = buildShareUrl({ title, content, themeId, codeThemeId, customCss, format });
@@ -284,6 +399,8 @@ export default function EditorApp() {
     },
     onShare: handleShare,
     onCopy: handleCopy,
+    onPickImages: () => void handlePickImages(),
+    onInsertText: handleInsertText,
   };
 
   /**
@@ -396,11 +513,35 @@ export default function EditorApp() {
         {/* ---------------- 工作区 ---------------- */}
         <main className={`workbench${previewType === "pc" ? " is-pc" : ""}`}>
           {editorOpen ? (
-            <div className="pane pane-editor">
+            <div
+              className={`pane pane-editor${dragging ? " is-dragging" : ""}`}
+              onDragEnter={(e) => {
+                if (e.dataTransfer?.types?.includes("Files")) setDragging(true);
+              }}
+              onDragOver={(e) => {
+                if (e.dataTransfer?.types?.includes("Files")) setDragging(true);
+              }}
+              // 拖过子元素时也会触发 dragleave，只在真正离开整块区域时才收起提示
+              onDragLeave={(e) => {
+                if (e.currentTarget === e.target) setDragging(false);
+              }}
+              onDrop={() => setDragging(false)}
+            >
               <div className="pane-head">
                 <span>Markdown</span>
                 <span className="pane-head-meta">
-                  {stats.lines} 行 · {stats.chars} 字符
+                  <button
+                    type="button"
+                    className="seg"
+                    onClick={() => void handlePickImages()}
+                    disabled={uploading}
+                    title="选择图片上传到图床（⌘⇧U / Ctrl+Shift+U）"
+                  >
+                    {uploading ? "上传中…" : "上传图片"}
+                  </button>
+                  <span className="pane-head-count">
+                    {stats.lines} 行 · {stats.chars} 字符
+                  </span>
                 </span>
               </div>
               <div className="pane-body">
@@ -410,8 +551,11 @@ export default function EditorApp() {
                   onViewReady={setEditorView}
                   onLinkToFoot={actions.onLinkToFoot}
                   onFormatDoc={actions.onFormatDoc}
+                  onImageFiles={handleImageFiles}
+                  onPickImages={handlePickImages}
                 />
               </div>
+              {dragging ? <div className="drop-hint">松手即可上传到图床</div> : null}
             </div>
           ) : null}
 

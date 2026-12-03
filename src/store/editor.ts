@@ -14,15 +14,20 @@ import {
   loadDrafts,
   loadHistory,
   loadSettings,
+  loadUploads,
+  UPLOAD_LIMIT,
   newDraftId,
   newSnapshotId,
+  newUploadId,
   saveCurrent,
   saveDrafts,
   saveHistory,
   saveSettings,
+  saveUploads,
 } from "@/lib/storage";
+import type { UploadRecord, UploadSettings } from "@/lib/upload";
 
-export type PanelId = "file" | "theme" | "code" | "format" | "function" | "view" | "help";
+export type PanelId = "file" | "theme" | "code" | "image" | "format" | "function" | "view" | "help";
 
 interface EditorStore extends Settings {
   title: string;
@@ -30,6 +35,8 @@ interface EditorStore extends Settings {
   activePanel: PanelId | null;
   drafts: Draft[];
   history: Snapshot[];
+  /** 最近上传过的图片，最新的在最前 */
+  uploads: UploadRecord[];
   hydrated: boolean;
   /** 递增后触发预览重新排版（MathJax 需要知道内容变了） */
   renderTick: number;
@@ -39,6 +46,11 @@ interface EditorStore extends Settings {
   setContent: (v: string) => void;
   patch: (p: Partial<Settings>) => void;
   setFormat: (p: Partial<FormatState>) => void;
+  /** 改图床配置：自动处理嵌套对象的合并 */
+  patchUpload: (p: Partial<UploadSettings>) => void;
+  pushUpload: (r: Omit<UploadRecord, "id" | "ts">) => void;
+  removeUpload: (id: string) => void;
+  clearUploads: () => void;
   togglePanel: (id: PanelId) => void;
   closePanel: () => void;
   newDocument: () => void;
@@ -64,6 +76,7 @@ function persist(get: () => EditorStore) {
     syncScroll: s.syncScroll,
     isMacCode: s.isMacCode,
     linkToFoot: s.linkToFoot,
+    upload: s.upload,
   });
   saveCurrent(s.title, s.content);
 }
@@ -75,6 +88,7 @@ export const useEditor = create<EditorStore>((set, get) => ({
   activePanel: "theme",
   drafts: [],
   history: [],
+  uploads: [],
   hydrated: false,
   renderTick: 0,
 
@@ -88,6 +102,7 @@ export const useEditor = create<EditorStore>((set, get) => ({
       content: current?.content ?? SAMPLE_MARKDOWN,
       drafts: loadDrafts(),
       history: loadHistory(),
+      uploads: loadUploads(),
       hydrated: true,
     });
   },
@@ -110,6 +125,43 @@ export const useEditor = create<EditorStore>((set, get) => ({
   setFormat: (p) => {
     set({ format: { ...get().format, ...p } });
     persist(get);
+  },
+
+  /**
+   * 图床配置的嵌套合并。
+   * 面板里直接 `patch({ upload: {...upload, github: {...}} })` 也能用，
+   * 但那种写法在每个输入框里都要重复展开一遍，很容易漏掉一层。
+   */
+  patchUpload: (p) => {
+    const cur = get().upload;
+    set({
+      upload: {
+        ...cur,
+        ...p,
+        github: { ...cur.github, ...(p.github ?? {}) },
+        custom: { ...cur.custom, ...(p.custom ?? {}) },
+        smms: { ...cur.smms, ...(p.smms ?? {}) },
+      },
+    });
+    persist(get);
+  },
+
+  pushUpload: (r) => {
+    const record: UploadRecord = { ...r, id: newUploadId(), ts: Date.now() };
+    const uploads = [record, ...get().uploads].slice(0, UPLOAD_LIMIT);
+    saveUploads(uploads);
+    set({ uploads });
+  },
+
+  removeUpload: (id) => {
+    const uploads = get().uploads.filter((u) => u.id !== id);
+    saveUploads(uploads);
+    set({ uploads });
+  },
+
+  clearUploads: () => {
+    saveUploads([]);
+    set({ uploads: [] });
   },
 
   togglePanel: (id) => set({ activePanel: get().activePanel === id ? null : id }),
