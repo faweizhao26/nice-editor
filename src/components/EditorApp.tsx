@@ -12,7 +12,14 @@ import { buildStandaloneHtml, downloadFile, pickMarkdownFile } from "@/lib/stora
 import { buildShareUrl, clearShareHash, readShareFromLocation, shareUrlHint } from "@/lib/share";
 import { formatMarkdown } from "@/lib/formatDoc";
 import { textStats } from "@/lib/stats";
-import { formatBytes, imageMarkdown, isPublicHosted, pickImageFiles, uploadOne } from "@/lib/upload";
+import {
+  formatBytes,
+  imageMarkdown,
+  isPublicHosted,
+  pickImageFiles,
+  resolveUploadSettings,
+  uploadOne,
+} from "@/lib/upload";
 import {
   insertTable,
   tableAddColumn,
@@ -268,7 +275,9 @@ export default function EditorApp() {
         return;
       }
 
-      const settings = upload; // 一次上传过程中不改配置，避免中途换图床导致半路失败
+      // 一次上传过程中不改配置，避免中途换图床导致半路失败；
+      // 图床没配好时这里会退回本地内嵌，理由带在下面的提示里
+      const { settings, reason } = resolveUploadSettings(upload);
       const marks = files.map(() => `<!--uploading:${Math.random().toString(36).slice(2, 8)}-->`);
       const block = marks.join("\n\n");
       const pos = Math.max(0, Math.min(insertAt, view.state.doc.length));
@@ -307,7 +316,9 @@ export default function EditorApp() {
        * 上传成功时就要说清楚，不能等用户复制到公众号发现图没了才知道。
        */
       if (!isPublicHosted(settings)) {
-        showToast(`已内嵌 ${ok} 张图片（本地 data URI）：公众号 / 知乎会丢掉，正式发文请到「图床」面板换一个`);
+        showToast(
+          `${reason ? `${reason}。` : ""}已内嵌 ${ok} 张图片（本地 data URI）：公众号 / 知乎会丢掉，正式发文请到「图床」面板配好`,
+        );
         return;
       }
       const saved = before > after ? `，${formatBytes(before)} → ${formatBytes(after)}` : "";

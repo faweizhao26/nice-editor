@@ -239,6 +239,13 @@ function GithubFields() {
         <b>Contents: Read and write</b>。
       </p>
 
+      {!(github.token.trim() && github.owner.trim() && github.repo.trim()) ? (
+        <p className="ui-warn">
+          还没填完（缺 <b>token</b> / <b>owner</b> / <b>repo</b>）。在这之前粘贴图片会自动退回
+          「本地内嵌」——图不会丢，但公众号用不了。
+        </p>
+      ) : null}
+
       <TextField label="owner" value={github.owner} placeholder="你的用户名或组织名" onChange={(v) => set({ owner: v })} />
       <TextField label="repo" value={github.repo} placeholder="专门放图的仓库名" onChange={(v) => set({ repo: v })} />
       <TextField label="分支" value={github.branch} placeholder="main" onChange={(v) => set({ branch: v })} />
