@@ -7,13 +7,17 @@ import { FORMAT_PRESETS, FONT_STACKS, contrastRatio, type FormatState } from "@/
 import { ARTICLE_LIMIT, HISTORY_LIMIT, UPLOAD_LIMIT, resolvedTitle } from "@/lib/storage";
 import {
   FX_ANIM,
+  FX_COLOR_LABELS,
   FX_DIVIDER,
   IMAGE_LAYOUTS,
   effectsCss,
   parseImages,
   placeholderImages,
+  resolveFxColors,
+  type FxPalette,
   type FxPreset,
 } from "@/lib/effects";
+import { fxPalette } from "@/lib/themes";
 import {
   UPLOADERS,
   formatBytes,
@@ -737,10 +741,22 @@ function WrapPanel() {
  * 插进去之前就知道长什么样、动得对不对。
  * ------------------------------------------------------------------ */
 
-function FxCard({ preset, onInsert }: { preset: FxPreset; onInsert: () => void }) {
+function FxCard({
+  preset,
+  palette,
+  onInsert,
+}: {
+  preset: FxPreset;
+  palette: FxPalette;
+  onInsert: () => void;
+}) {
   return (
     <button type="button" className="fx-card" onClick={onInsert} title="点击插入到光标处">
-      <span className="fx-stage" dangerouslySetInnerHTML={{ __html: preset.html }} />
+      {/* 预览里要先把 {{nice:…}} 解析成当前主题的颜色，否则卡片上是灰的 */}
+      <span
+        className="fx-stage"
+        dangerouslySetInnerHTML={{ __html: resolveFxColors(preset.html, palette) }}
+      />
       <span className="fx-meta">
         <span className="fx-name">{preset.name}</span>
         <span className="fx-desc">{preset.desc}</span>
@@ -752,8 +768,14 @@ function FxCard({ preset, onInsert }: { preset: FxPreset; onInsert: () => void }
 
 function EffectsPanel({ actions }: { actions: PanelActions }) {
   const uploads = useEditor((s) => s.uploads);
+  const fx = useEditor((s) => s.fx);
+  const patchFx = useEditor((s) => s.patchFx);
+  const themeId = useEditor((s) => s.themeId);
+  const format = useEditor((s) => s.format);
   const [imageText, setImageText] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
+
+  const palette = fxPalette(themeId, format, fx);
 
   const items = parseImages(imageText);
   // 没填地址时用占位图预览，让人先看到排版长什么样
@@ -773,7 +795,49 @@ function EffectsPanel({ actions }: { actions: PanelActions }) {
   return (
     <>
       {/* 面板预览用的样式：和 #nice 里那份是同一个函数生成的，不会两边跑版 */}
-      <style dangerouslySetInnerHTML={{ __html: effectsCss(".fx-stage") }} />
+      <style dangerouslySetInnerHTML={{ __html: effectsCss(".fx-stage", palette) }} />
+
+      <Section
+        title="配色"
+        desc="动效的颜色默认跟着当前主题走 —— 换主题、改主题色，已经插进正文里的动效会立刻跟着变，不用重新插一遍。"
+      >
+        <BtnRow>
+          <Btn
+            variant={fx.colorMode === "theme" ? "primary" : "default"}
+            onClick={() => patchFx({ colorMode: "theme" })}
+          >
+            跟随主题
+          </Btn>
+          <Btn
+            variant={fx.colorMode === "custom" ? "primary" : "default"}
+            onClick={() => patchFx({ colorMode: "custom" })}
+          >
+            指定颜色
+          </Btn>
+        </BtnRow>
+        {fx.colorMode === "custom" ? (
+          <ColorField
+            label="动效主色"
+            value={fx.color}
+            onChange={(v) => patchFx({ color: v })}
+          />
+        ) : null}
+        <ul className="fx-palette">
+          {FX_COLOR_LABELS.map(({ key, label }) => (
+            <li key={key}>
+              <span className="fx-dot" style={{ background: palette[key] }} />
+              <span className="fx-palette-label">{label}</span>
+              <code>{palette[key]}</code>
+            </li>
+          ))}
+        </ul>
+        {fx.colorMode === "custom" ? (
+          <p className="ui-section-desc">
+            只有「主色」会被替换；正文色、次要色、分隔线仍然跟着主题走 ——
+            单靠一个颜色推不出另外几个，硬推出来的往往很难看。
+          </p>
+        ) : null}
+      </Section>
 
       <Section
         title="动效装饰"
@@ -781,7 +845,12 @@ function EffectsPanel({ actions }: { actions: PanelActions }) {
       >
         <div className="fx-list">
           {FX_ANIM.map((p) => (
-            <FxCard key={p.id} preset={p} onInsert={() => actions.onInsertRaw(p.html, p.name)} />
+            <FxCard
+              key={p.id}
+              preset={p}
+              palette={palette}
+              onInsert={() => actions.onInsertRaw(p.html, p.name)}
+            />
           ))}
         </div>
       </Section>
@@ -792,7 +861,12 @@ function EffectsPanel({ actions }: { actions: PanelActions }) {
       >
         <div className="fx-list fx-list-row">
           {FX_DIVIDER.map((p) => (
-            <FxCard key={p.id} preset={p} onInsert={() => actions.onInsertRaw(p.html, p.name)} />
+            <FxCard
+              key={p.id}
+              preset={p}
+              palette={palette}
+              onInsert={() => actions.onInsertRaw(p.html, p.name)}
+            />
           ))}
         </div>
       </Section>

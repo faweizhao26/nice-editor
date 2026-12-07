@@ -17,6 +17,25 @@ import { getTheme } from "./builtin";
 import { getCodeThemeCss } from "./codeThemes";
 import { forceImportant } from "./important";
 import { buildFormatCss, type FormatState } from "../format";
+import { effectsCss, type FxPalette, type FxSettings } from "../effects";
+
+/**
+ * 动效用的配色：全部从当前主题推出来，再叠加「格式」面板里的颜色微调。
+ *
+ * 注意用的是**生效值**（`format.accent || theme.accent`），和格式面板里取色器显示的
+ * 是同一个颜色 —— 否则暗色主题下动效会停在主题的浅色主题色上，和正文对不上。
+ */
+export function fxPalette(themeId: string, format: FormatState, fx?: FxSettings): FxPalette {
+  const t = getTheme(themeId);
+  const override = fx?.colorMode === "custom" && fx.color ? fx.color : "";
+  return {
+    accent: override || format.accent || t.accent,
+    text: format.color || t.text,
+    muted: t.sub,
+    border: t.divider,
+    soft: t.quoteBg,
+  };
+}
 
 export interface StyleStack {
   themeId: string;
@@ -25,6 +44,8 @@ export interface StyleStack {
   customCss: string;
   /** Mac 窗口风格的代码块：顶部三个圆点 */
   isMacCode?: boolean;
+  /** 动效配色（不传则完全跟随主题） */
+  fx?: FxSettings;
 }
 
 /**
@@ -59,6 +80,8 @@ export function buildStyleStack(s: StyleStack): { preview: string; inline: strin
   const themeCss = s.themeId === "custom" ? "" : theme.css;
   const parts = [
     BASE_CSS,
+    // 动效 / 图片排版的样式要带当前主题的颜色，所以不能并进 BASE_CSS 常量里
+    effectsCss("#nice", fxPalette(s.themeId, s.format, s.fx)),
     themeCss,
     buildFormatCss(s.format),
     getCodeThemeCss(s.codeThemeId),

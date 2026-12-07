@@ -5,7 +5,8 @@ import type { EditorView } from "@codemirror/view";
 
 import { useEditor, type PanelId } from "@/store/editor";
 import { createParser } from "@/lib/markdown";
-import { buildStyleStack } from "@/lib/themes";
+import { buildStyleStack, fxPalette } from "@/lib/themes";
+import { resolveFxColors } from "@/lib/effects";
 import { hasMath, typesetMath } from "@/lib/mathjax";
 import { buildRichHtml, copyPlainText, copyRichText, type CopyTarget } from "@/lib/inline";
 import { buildStandaloneHtml, downloadFile, pickMarkdownFile } from "@/lib/storage";
@@ -84,6 +85,7 @@ export default function EditorApp() {
   const saveActive = useEditor((s) => s.saveActive);
   const flushActive = useEditor((s) => s.flushActive);
   const wrap = useEditor((s) => s.wrap);
+  const fx = useEditor((s) => s.fx);
 
   const [editorOpen, setEditorOpen] = useState(true);
   const [previewOpen, setPreviewOpen] = useState(true);
@@ -155,6 +157,13 @@ export default function EditorApp() {
    * 关掉开关就彻底不出现。它们和正文走同一条 markdown-it 管线、同样在 #nice 作用域里，
    * 于是主题 CSS、juice 内联、复制到公众号全都自动生效，格式不会和正文脱节。
    */
+  /**
+   * 动效配色。动效片段里写的是 `{{nice:accent}}` 这类占位符，在这里才解析成具体颜色 ——
+   * 所以换主题、改主题色之后，**已经插进正文里的动效会立刻跟着变色**，
+   * 不用一个个删掉重插。头尾里的动效同理（它走的是同一条渲染管线）。
+   */
+  const palette = useMemo(() => fxPalette(themeId, format, fx), [themeId, format, fx]);
+
   const html = useMemo(() => {
     const md = createParser({ linkToFoot });
     const render = (src: string) => {
@@ -167,12 +176,20 @@ export default function EditorApp() {
     const parts = [bodyHtml];
     if (wrap.headerOn && wrap.header.trim()) parts.unshift(render(wrap.header));
     if (wrap.footerOn && wrap.footer.trim()) parts.push(render(wrap.footer));
-    return parts.join("\n");
-  }, [bodyHtml, wrap.headerOn, wrap.header, wrap.footerOn, wrap.footer, linkToFoot]);
+    return resolveFxColors(parts.join("\n"), palette);
+  }, [
+    bodyHtml,
+    wrap.headerOn,
+    wrap.header,
+    wrap.footerOn,
+    wrap.footer,
+    linkToFoot,
+    palette,
+  ]);
 
   const styleStack = useMemo(
-    () => buildStyleStack({ themeId, codeThemeId, format, customCss, isMacCode }),
-    [themeId, codeThemeId, format, customCss, isMacCode],
+    () => buildStyleStack({ themeId, codeThemeId, format, customCss, isMacCode, fx }),
+    [themeId, codeThemeId, format, customCss, isMacCode, fx],
   );
 
   /* ---------------- 数学公式排版 ---------------- */

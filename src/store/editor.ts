@@ -35,6 +35,7 @@ import {
   saveUploads,
 } from "@/lib/storage";
 import type { UploadRecord, UploadSettings } from "@/lib/upload";
+import type { FxSettings } from "@/lib/effects";
 
 export type PanelId =
   | "file"
@@ -74,6 +75,8 @@ interface EditorStore extends Settings {
   patchUpload: (p: Partial<UploadSettings>) => void;
   /** 改文章头 / 尾 */
   patchWrap: (p: Partial<WrapSettings>) => void;
+  /** 改动效配色 */
+  patchFx: (p: Partial<FxSettings>) => void;
   pushUpload: (r: Omit<UploadRecord, "id" | "ts">) => void;
   removeUpload: (id: string) => void;
   clearUploads: () => void;
@@ -140,6 +143,7 @@ function persist(get: () => EditorStore) {
     linkToFoot: s.linkToFoot,
     upload: s.upload,
     wrap: s.wrap,
+    fx: s.fx,
   });
   saveCurrent(s.activeId, s.title, s.content);
   saveActiveId(s.activeId);
@@ -332,6 +336,11 @@ export const useEditor = create<EditorStore>((set, get) => ({
 
   patchWrap: (p) => {
     set({ wrap: { ...get().wrap, ...p } });
+    persist(get);
+  },
+
+  patchFx: (p) => {
+    set({ fx: { ...get().fx, ...p } });
     persist(get);
   },
 

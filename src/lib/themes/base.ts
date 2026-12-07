@@ -1,5 +1,3 @@
-import { effectsCss } from "../effects";
-
 /**
  * 结构基线：所有主题共用。
  * 只做「骨架归一化」——把 markdown 生成的 HTML 结构（table-container / li>section /
@@ -7,11 +5,10 @@ import { effectsCss } from "../effects";
  * 主题 CSS 会在它之后加载，因此同名属性会被主题覆盖。
  *
  * 动效 / 图片排版那套样式（`.nice-scroll`、`.nice-stack`、`.nice-grid`…）不写在这里，
- * 而是放在 `lib/effects.ts` 里由 `effectsCss()` 生成 —— 因为「动效」面板的预览区
- * 也要用同一份样式，两边共用一份定义才不会出现「面板里好看、插进去跑版」。
+ * 而是放在 `lib/effects.ts` 里由 `effectsCss()` 生成 —— 因为它要按当前主题着色，
+ * 而且「动效」面板的预览区也要用同一份定义，两边共用才不会「面板里好看、插进去跑版」。
  */
-export const BASE_CSS =
-  `
+export const BASE_CSS = `
 
 /* ---------- 全局 ---------- */
 #nice {
@@ -330,4 +327,4 @@ export const BASE_CSS =
 #nice dd {
   margin: 0 0 0 18px;
 }
-` + effectsCss("#nice");
+`;

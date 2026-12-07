@@ -25,7 +25,70 @@
  *
  * 样式走 CSS 类而不是全写内联，是因为这些类会被 juice 内联到元素上 ——
  * 和主题、代码块走的是同一条链路，所以预览什么样、复制到公众号就什么样。
+ *
+ * ## 配色不写死
+ *
+ * 片段里的颜色写成占位符 `{{nice:accent}}` / `{{nice:muted}}` …，
+ * **在渲染时才解析成当前主题的实际颜色**（见 `resolveFxColors`）。
+ * 不是在插入时烤死的原因：那样换个主题、改个主题色，之前插进去的动效就还是旧颜色，
+ * 得一个个重新插。现在是「换主题 → 整篇文章里所有动效立刻跟着变」。
+ *
+ * CSS 那一份颜色则由 `effectsCss(scope, palette)` 直接插值 —— juice 内联时
+ * 拿到的就是具体色值，微信那边才认得。
  */
+
+/**
+ * 动效用到的几个颜色。
+ *
+ * 全部来自当前主题（叠加「格式」面板里的颜色微调），所以动效和正文永远是一套配色。
+ */
+export interface FxPalette {
+  /** 主题色：动效主色、分割线、强调 */
+  accent: string;
+  /** 正文色 */
+  text: string;
+  /** 次要文字色：图片说明、辅助线条 */
+  muted: string;
+  /** 分隔线 / 描边 */
+  border: string;
+  /** 浅色底：卡片说明条之类 */
+  soft: string;
+}
+
+/**
+ * 把片段里的 `{{nice:accent}}` 换成实际颜色。
+ *
+ * 认不出来的键**原样留着**，而不是换成空串 —— 换成空串的话 `stroke=""` 会让
+ * 整条线消失，用户只会看到「图没了」而不知道发生了什么。
+ */
+export function resolveFxColors(html: string, p: FxPalette): string {
+  return html.replace(/\{\{nice:([a-zA-Z]+)\}\}/g, (whole, key: string) =>
+    key in p ? p[key as keyof FxPalette] : whole,
+  );
+}
+
+/**
+ * 动效主色的来源。
+ *
+ * 默认跟随主题 —— 动效是文章的装饰，配色跟正文不一致会很跳。
+ * 想单独指定也行（比如品牌色和主题色不一样的时候）。
+ */
+export interface FxSettings {
+  colorMode: "theme" | "custom";
+  /** colorMode = custom 时用的主色 */
+  color: string;
+}
+
+export const DEFAULT_FX_SETTINGS: FxSettings = { colorMode: "theme", color: "#4f46e5" };
+
+/** 面板里给用户看的颜色清单（预览卡片、色块说明都用它） */
+export const FX_COLOR_LABELS: { key: keyof FxPalette; label: string }[] = [
+  { key: "accent", label: "主题色" },
+  { key: "text", label: "正文色" },
+  { key: "muted", label: "次要色" },
+  { key: "border", label: "分隔线" },
+  { key: "soft", label: "浅底色" },
+];
 
 export interface ImageItem {
   url: string;
@@ -58,7 +121,7 @@ function imgTag(item: ImageItem, cls = ""): string {
  * 样式（作用域可传，预览面板和 #nice 共用同一份）
  * ------------------------------------------------------------------ */
 
-export function effectsCss(scope: string): string {
+export function effectsCss(scope: string, p: FxPalette): string {
   const s = scope;
   return `
 /* ---------- 图片：横向滑动 ---------- */
@@ -102,6 +165,7 @@ ${s} .nice-stack-item {
   margin: 0 auto -32px;
   border-radius: 6px;
   overflow: hidden;
+  /* 阴影保持中性灰：跟主题色走的话，浅色主题下会变成一团彩色糊在图边上 */
   box-shadow: 0 6px 18px rgba(16, 24, 40, 0.16);
 }
 ${s} .nice-stack-item:last-child {
@@ -155,7 +219,7 @@ ${s} .nice-grid-cap {
   margin-top: 4px;
   font-size: 12px;
   line-height: 1.5;
-  color: #9a9a9a;
+  color: ${p.muted};
   text-align: center;
 }
 
@@ -165,7 +229,7 @@ ${s} .nice-card {
   margin: 16px 0;
   border-radius: 8px;
   overflow: hidden;
-  border: 1px solid #eceef2;
+  border: 1px solid ${p.border};
 }
 ${s} .nice-card img {
   display: block;
@@ -177,8 +241,8 @@ ${s} .nice-card-cap {
   padding: 8px 12px;
   font-size: 13px;
   line-height: 1.6;
-  color: #5a5a5a;
-  background: #fafbfc;
+  color: ${p.muted};
+  background: ${p.soft};
 }
 
 /* ---------- 分割线 ---------- */
@@ -188,16 +252,16 @@ ${s} .nice-divider {
 }
 ${s} .nice-divider-line {
   height: 1px;
-  background: #e0e0e0;
+  background: ${p.border};
 }
 ${s} .nice-divider-dash {
   height: 0;
-  border-top: 1px dashed #d5d9e0;
+  border-top: 1px dashed ${p.border};
 }
 ${s} .nice-divider-double {
   height: 5px;
-  border-top: 1px solid #e0e0e0;
-  border-bottom: 1px solid #e0e0e0;
+  border-top: 1px solid ${p.border};
+  border-bottom: 1px solid ${p.border};
 }
 
 /* ---------- 动效容器 ---------- */
@@ -236,7 +300,7 @@ export const FX_ANIM: FxPreset[] = [
 <g transform="translate(32,32)">
 <g>
 <animateTransform attributeName="transform" type="rotate" values="0;360" dur="6s" repeatCount="indefinite"/>
-<circle r="23" fill="none" stroke="#4f46e5" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="36 108"/>
+<circle r="23" fill="none" stroke="{{nice:accent}}" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="36 108"/>
 </g>
 </g>
 </svg>`,
@@ -249,7 +313,7 @@ export const FX_ANIM: FxPreset[] = [
 <g transform="translate(24,24)">
 <g>
 <animateTransform attributeName="transform" type="scale" values="1;1.35;1" dur="2.4s" repeatCount="indefinite"/>
-<circle r="11" fill="#4f46e5"/>
+<circle r="11" fill="{{nice:accent}}"/>
 </g>
 </g>
 </svg>`,
@@ -261,8 +325,8 @@ export const FX_ANIM: FxPreset[] = [
     html: `<svg class="nice-fx" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 44 64" width="44" height="64">
 <g>
 <animateTransform attributeName="transform" type="translate" values="0 0;0 12;0 0" dur="1.8s" repeatCount="indefinite"/>
-<path d="M22 6 L22 42" stroke="#9aa1ad" stroke-width="2" stroke-linecap="round" fill="none"/>
-<path d="M12 34 L22 46 L32 34" stroke="#9aa1ad" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<path d="M22 6 L22 42" stroke="{{nice:muted}}" stroke-width="2" stroke-linecap="round" fill="none"/>
+<path d="M12 34 L22 46 L32 34" stroke="{{nice:muted}}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 </g>
 </svg>`,
   },
@@ -271,7 +335,7 @@ export const FX_ANIM: FxPreset[] = [
     name: "流动虚线",
     desc: "虚线不断往前跑，适合分隔章节",
     html: `<svg class="nice-fx" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 12" width="300" height="12">
-<line x1="0" y1="6" x2="300" y2="6" stroke="#4f46e5" stroke-width="2" stroke-linecap="round" stroke-dasharray="18 12">
+<line x1="0" y1="6" x2="300" y2="6" stroke="{{nice:accent}}" stroke-width="2" stroke-linecap="round" stroke-dasharray="18 12">
 <animate attributeName="stroke-dashoffset" values="0;-60" dur="1.6s" repeatCount="indefinite"/>
 </line>
 </svg>`,
@@ -281,7 +345,7 @@ export const FX_ANIM: FxPreset[] = [
     name: "闪烁星光",
     desc: "三颗星依次亮灭，装饰标题或结尾",
     html: `<svg class="nice-fx" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 40" width="140" height="40">
-<g fill="#f0b429">
+<g fill="{{nice:accent}}">
 <path d="M22 4 L25.5 15 L36 18 L25.5 21 L22 32 L18.5 21 L8 18 L18.5 15 Z">
 <animate attributeName="opacity" values="1;0.2;1" dur="2.1s" repeatCount="indefinite"/>
 </path>
@@ -300,12 +364,12 @@ export const FX_ANIM: FxPreset[] = [
     desc: "点一下才亮起来，读者会想试一下",
     interactive: true,
     html: `<svg class="nice-fx" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 150 46" width="150" height="46">
-<rect x="1" y="1" width="148" height="44" rx="22" fill="none" stroke="#4f46e5" stroke-width="2"/>
-<rect x="1" y="1" width="148" height="44" rx="22" fill="#4f46e5" opacity="0">
+<rect x="1" y="1" width="148" height="44" rx="22" fill="none" stroke="{{nice:accent}}" stroke-width="2"/>
+<rect x="1" y="1" width="148" height="44" rx="22" fill="{{nice:accent}}" opacity="0">
 <animate attributeName="opacity" values="0;1" dur="0.3s" begin="click;touchstart" fill="freeze"/>
 </rect>
-<text x="75" y="29" text-anchor="middle" font-size="15" fill="#4f46e5">点我试试
-<animate attributeName="fill" values="#4f46e5;#ffffff" dur="0.3s" begin="click;touchstart" fill="freeze"/>
+<text x="75" y="29" text-anchor="middle" font-size="15" fill="{{nice:accent}}">点我试试
+<animate attributeName="fill" values="{{nice:accent}};#ffffff" dur="0.3s" begin="click;touchstart" fill="freeze"/>
 </text>
 </svg>`,
   },
@@ -339,9 +403,9 @@ export const FX_DIVIDER: FxPreset[] = [
     name: "菱形点线",
     desc: "中间一个菱形，两边短横",
     html: `<svg class="nice-fx" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 16" width="260" height="16">
-<line x1="0" y1="8" x2="106" y2="8" stroke="#d5d9e0" stroke-width="1"/>
-<line x1="154" y1="8" x2="260" y2="8" stroke="#d5d9e0" stroke-width="1"/>
-<path d="M130 1 L137 8 L130 15 L123 8 Z" fill="#4f46e5"/>
+<line x1="0" y1="8" x2="106" y2="8" stroke="{{nice:border}}" stroke-width="1"/>
+<line x1="154" y1="8" x2="260" y2="8" stroke="{{nice:border}}" stroke-width="1"/>
+<path d="M130 1 L137 8 L130 15 L123 8 Z" fill="{{nice:accent}}"/>
 </svg>`,
   },
   {
@@ -349,7 +413,7 @@ export const FX_DIVIDER: FxPreset[] = [
     name: "波浪线",
     desc: "柔和的波浪，适合生活类文章",
     html: `<svg class="nice-fx" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 14" width="260" height="14">
-<path d="M2 8 Q18 0 34 8 T66 8 T98 8 T130 8 T162 8 T194 8 T226 8 T258 8" fill="none" stroke="#4f46e5" stroke-width="2" stroke-linecap="round"/>
+<path d="M2 8 Q18 0 34 8 T66 8 T98 8 T130 8 T162 8 T194 8 T226 8 T258 8" fill="none" stroke="{{nice:accent}}" stroke-width="2" stroke-linecap="round"/>
 </svg>`,
   },
   {
@@ -357,7 +421,7 @@ export const FX_DIVIDER: FxPreset[] = [
     name: "圆点线",
     desc: "一排小圆点，轻快",
     html: `<svg class="nice-fx" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 12" width="200" height="12">
-<g fill="#4f46e5">
+<g fill="{{nice:accent}}">
 <circle cx="10" cy="6" r="3"/><circle cx="40" cy="6" r="3"/><circle cx="70" cy="6" r="3"/><circle cx="100" cy="6" r="3"/><circle cx="130" cy="6" r="3"/><circle cx="160" cy="6" r="3"/><circle cx="190" cy="6" r="3"/>
 </g>
 </svg>`,

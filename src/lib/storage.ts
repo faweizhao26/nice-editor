@@ -2,6 +2,7 @@ import { DEFAULT_FORMAT, type FormatState } from "./format";
 import { DEFAULT_CODE_THEME_ID } from "./themes/codeThemes";
 import { DEFAULT_THEME_ID } from "./themes/builtin";
 import { DEFAULT_UPLOAD_SETTINGS, cloneUploadSettings, type UploadRecord, type UploadSettings } from "./upload";
+import { DEFAULT_FX_SETTINGS, type FxSettings } from "./effects";
 
 /**
  * 纯前端持久化：全部落在 localStorage，不依赖任何后端。
@@ -118,6 +119,8 @@ export interface Settings {
   upload: UploadSettings;
   /** 文章头 / 尾 */
   wrap: WrapSettings;
+  /** 动效配色 */
+  fx: FxSettings;
 }
 
 export const SETTINGS_KEY = "nice:settings";
@@ -143,6 +146,7 @@ export const DEFAULT_SETTINGS: Settings = {
   linkToFoot: false,
   upload: DEFAULT_UPLOAD_SETTINGS,
   wrap: { headerOn: false, header: "", footerOn: false, footer: "" },
+  fx: DEFAULT_FX_SETTINGS,
 };
 
 /** 深拷贝一份默认头尾（避免多处共享同一个对象） */
@@ -167,6 +171,7 @@ export function loadSettings(): Settings {
       ...DEFAULT_SETTINGS,
       upload: cloneUploadSettings(DEFAULT_UPLOAD_SETTINGS),
       wrap: defaultWrap(),
+      fx: { ...DEFAULT_FX_SETTINGS },
     };
   }
   const stored = safeParse<Partial<Settings>>(window.localStorage.getItem(SETTINGS_KEY), {});
@@ -188,6 +193,7 @@ export function loadSettings(): Settings {
       smms: { ...DEFAULT_UPLOAD_SETTINGS.smms, ...(up?.smms ?? {}) },
     },
     wrap: { ...DEFAULT_SETTINGS.wrap, ...(stored.wrap ?? {}) },
+    fx: { ...DEFAULT_FX_SETTINGS, ...(stored.fx ?? {}) },
   };
 }
 
